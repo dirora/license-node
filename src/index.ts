@@ -100,6 +100,8 @@ export interface TokenPayload {
   seats?: number;
   /** Activated with a licence file; no check-ins. */
   offline?: boolean;
+  /** SKU of the licence's current plan; absent when the product has none. */
+  sku?: string;
 }
 
 const t = (s?: string) => (s ? Date.parse(s) : NaN);
@@ -188,6 +190,9 @@ export interface Config {
   extraPublicKeysHex?: string[];
   /** Product id: trials and sign-in need it. */
   productId?: string;
+  /** Sign-in only, used when productId is empty: names the product by its
+   *  SKU (it stays the same when the shop renames the product). */
+  sku?: string;
   baseUrl?: string;
   fingerprint?: string;
   machineLabel?: string;
@@ -356,9 +361,12 @@ export class Client {
   /** Begin signing this machine in with a customer account: show `userCode`
    *  and open `verificationUrl`, then `waitForSignIn`. */
   async startSignIn(): Promise<SignIn> {
-    if (!this.cfg.productId) throw new Error("Config.productId is required for sign-in");
+    let product: Record<string, unknown>;
+    if (this.cfg.productId) product = { product_id: this.cfg.productId };
+    else if (this.cfg.sku) product = { sku: this.cfg.sku };
+    else throw new Error("Config.productId or Config.sku is required for sign-in");
     const d = await this.postData<{ device_code: string; user_code: string; verification_url: string; expires_in: number; interval: number }>(
-      "/device/start", this.clientInfo({ product_id: this.cfg.productId }));
+      "/device/start", this.clientInfo(product));
     return { deviceCode: d.device_code, userCode: d.user_code, verificationUrl: d.verification_url, expiresIn: d.expires_in, interval: d.interval, started: Date.now() };
   }
 

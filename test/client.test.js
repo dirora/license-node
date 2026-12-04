@@ -27,12 +27,12 @@ test("server vector verifies, kid matches, manifest verifies", () => {
 function fakeApi() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const pubHex = publicKey.export({ format: "der", type: "spki" }).subarray(12).toString("hex");
-  const api = { pubHex, kid: keyId(pubHex), floating: false, approved: false, seats: new Set(), used: 0, seen: new Set(), deviceFp: "" };
+  const api = { pubHex, kid: keyId(pubHex), floating: false, approved: false, seats: new Set(), used: 0, seen: new Set(), deviceFp: "", signInFor: null };
   const signObj = (o) => { const p = Buffer.from(JSON.stringify(o)); return { alg: "Ed25519", kid: api.kid, payload: p.toString("base64"), signature: sign(null, p, privateKey).toString("base64") }; };
   api.sign = signObj;
   const token = (fp, nonce, auth = "key", validMs = 48 * 3600e3, extra = {}) => {
     const now = Date.now();
-    return signObj({ v: 2, status: "valid", machine_fingerprint: fp, nonce, updates_policy: "lifetime", license_model: api.floating ? "floating" : "node_locked", auth,
+    return signObj({ v: 2, status: "valid", machine_fingerprint: fp, nonce, updates_policy: "lifetime", license_model: api.floating ? "floating" : "node_locked", auth, sku: "PLAN-PRO",
       features: [], issued_at: new Date(now).toISOString(), checkin_after: new Date(now + validMs / 2).toISOString(), valid_until: new Date(now + validMs).toISOString(), ...extra });
   };
   api.server = createServer((req, res) => {
@@ -55,7 +55,7 @@ function fakeApi() {
         case "/trials/start":
           return send(200, { data: { license_key: "TTTTT-TTTTT-TTTTT-TTTTT-TTTTT", token: token(body.machine_fingerprint, body.nonce, "key", valid,
             { license_type: "trial", expires_at: new Date(Date.now() + 14 * 86400e3).toISOString() }) } });
-        case "/device/start": api.deviceFp = body.machine_fingerprint;
+        case "/device/start": api.deviceFp = body.machine_fingerprint; api.signInFor = [body.product_id, body.sku];
           return send(200, { data: { device_code: "dev-1", user_code: "ABCD-EFGH", verification_url: "https://shop/account/device", expires_in: 900, interval: 0 } });
         case "/device/poll":
           if (!api.approved) return send(200, { data: { status: "pending" } });
@@ -133,8 +133,18 @@ test("trial and sign-in", () => withApi(async (api) => {
   api.approved = true;
   const tok = await c.waitForSignIn(s);
   assert.equal(tok.payload.auth, "user");
+  assert.equal(tok.payload.sku, "PLAN-PRO");
+  assert.deepEqual(api.signInFor, ["p-1", undefined]);
   assert.ok(c.signedIn && (await c.check()).canRun);
   assert.ok(make(api, "fp-1", cache).signedIn);
+}));
+
+test("sign-in by SKU", () => withApi(async (api) => {
+  const c = make(api, "fp-s", join(dir(), "licence.json"), { productId: undefined, sku: "PLAN-FREE" });
+  await c.startSignIn();
+  assert.deepEqual(api.signInFor, [undefined, "PLAN-FREE"]);
+  const none = make(api, "fp-n", join(dir(), "licence.json"), { productId: undefined });
+  await assert.rejects(none.startSignIn(), /productId or Config.sku/);
 }));
 
 test("usage, updates and download", () => withApi(async (api) => {
